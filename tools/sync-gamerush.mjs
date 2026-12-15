@@ -184,6 +184,11 @@ export async function syncGames(rootDir) {
   const oldStatsJson = await readFile(statsFile, 'utf8').catch(() => '{}\n');
 
   const known = new Set(data.games.map((game) => game.slug).filter(Boolean));
+  const discovered = new Set(slugs);
+  const missing = [...known].filter((slug) => !discovered.has(slug));
+  if (missing.length) {
+    throw new Error(`GameRush profile omitted known games (${missing.join(', ')}); keeping the previous snapshot.`);
+  }
   const foundGames = [];
   const stats = {};
   for (const slug of slugs) {
