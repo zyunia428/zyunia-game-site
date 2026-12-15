@@ -197,3 +197,60 @@ test('英語のタイトルがあれば英語のページで使い、なけれ�
   assert.match(en, /<h3>日本語だけ<\/h3>/);
   assert.match(renderGameCards(games, 'ja', cardText), /<h3>忘却の塔<\/h3>/);
 });
+
+import { mkdtemp, mkdir, writeFile, readFile, rm, copyFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { syncGames } from './sync-gamerush.mjs';
+
+const coverageSlugs = ['FbdVJBO', ...Array.from({ length: 7 }, (_, i) => 'testGame' + i)];
+const coverageGames = {
+  games: coverageSlugs.map((slug) => ({
+    slug, title: slug, image: '/img/cover.webp', width: 100, height: 100, description: { ja: 'test' },
+  })),
+};
+
+test('プロフィールから既知の7作品が欠けた同期は前回のファイルを変えない', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'gamerush-guard-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, 'tools'));
+  const gameData = JSON.stringify(coverageGames);
+  const stats = JSON.stringify(Object.fromEntries(coverageSlugs.map((slug) => [slug, { plays: 25, likes: 1 }])));
+  const paths = ['tools/games.json', 'tools/stats.json', 'index.html'];
+  const bytes = [gameData, stats, 'previous generated site'];
+  for (let i = 0; i < paths.length; i++) await writeFile(join(root, paths[i]), bytes[i]);
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    assert.match(String(url), /\/u\//);
+    return new Response('<a href="/g/FbdVJBO?src=profile">置き配</a>');
+  });
+  await assert.rejects(syncGames(root), /omitted known games/);
+  assert.equal(globalThis.fetch.mock.callCount(), 1);
+  for (let i = 0; i < paths.length; i++) assert.equal(await readFile(join(root, paths[i]), 'utf8'), bytes[i]);
+});
+
+test('公開8作品がすべて取れた同期は保存し、4言語を再生成する', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'gamerush-full-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, 'tools'));
+  await copyFile(new URL('template.html', import.meta.url), join(root, 'tools', 'template.html'));
+  await writeFile(join(root, 'tools/games.json'), JSON.stringify(coverageGames));
+  const slugs = coverageSlugs;
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    if (String(url).includes('/u/')) return new Response(slugs.map((s) => '<a href="/g/' + s + '?src=profile">game</a>').join(''));
+    const i = slugs.indexOf(String(url).split('/').at(-1));
+    assert.ok(i >= 0);
+    return new Response(streamPage([{ _1: 2, _3: 4 }, 'playCount', i + 100, 'likeCount', 1]));
+  });
+  await syncGames(root);
+  assert.equal(Object.keys(JSON.parse(await readFile(join(root, 'tools/stats.json'), 'utf8'))).length, 8);
+  for (const locale of ['', 'en', 'zh', 'ko']) {
+    assert.equal((await readFile(join(root, locale, 'index.html'), 'utf8')).match(/class="stats"/g)?.length, 8);
+  }
+});
+
+test('全作品のプレイ数がないときは、付いている数だけ表示し全体1位扱いしない', () => {
+  const games = ['FbdVJBO', '8NmEOSd'].map((slug) => ({ slug, title: slug, width: 100, height: 100, image: '/img/x.webp', description: { ja: '' } }));
+  const html = renderGameCards(games, 'en', cardText, { stats: { FbdVJBO: { plays: 2764, likes: 58 } } });
+  assert.match(html, /2,764 plays/);
+  assert.doesNotMatch(html, /Most played/);
+});

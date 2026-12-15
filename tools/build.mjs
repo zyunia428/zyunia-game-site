@@ -76,15 +76,16 @@ function renderArt(game, index, title, badge) {
 
 /**
  * `text` holds already-escaped strings. `stats` maps slugs to { plays, likes };
- * the first card gets the "most played" badge when it has plays.
+ * the first card gets the "most played" badge only with counts for every published game.
  */
 export function renderGameCards(games, langCode, text, { stats = {}, locale = langCode } = {}) {
+  const complete = games.every((game) => !game.slug || Number.isInteger(stats[game.slug]?.plays));
   return games
     .map((game, index) => {
       const description = escapeHtml(game.description[langCode] ?? game.description.ja);
       const title = escapeHtml(localizedTitle(game, langCode));
       const gameStats = game.slug ? stats[game.slug] : undefined;
-      const badge = index === 0 && gameStats?.plays > 0 ? `<span class="badge">${text.mostPlayed}</span>` : '';
+      const badge = complete && index === 0 && gameStats?.plays > 0 ? `<span class="badge">${text.mostPlayed}</span>` : '';
       const art = renderArt(game, index, title, badge);
       if (game.slug) {
         const statsLine = renderStats(gameStats, text, locale);
